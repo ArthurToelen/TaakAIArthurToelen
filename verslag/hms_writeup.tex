@@ -38,17 +38,17 @@ A lower score is better; a perfect prediction of the expert vote distribution gi
 
 \paragraph{Evaluation.} After an exploratory analysis (step 01), labels based on few votes turned out to be noisy. The main metric is therefore the out-of-fold KL divergence on the 10\,241 EEGs with $\geq 10$ votes (KL$_{\geq 10}$).
 
-\paragraph{Step-wise improvement.} Following the assignment, the baseline was improved one change at a time, with one notebook per step, so that the effect of every change can be measured separately (Table~\ref{tab:steps}).
+\paragraph{Step-wise improvement.} The baseline was improved one change at a time, with one notebook per step (Table~\ref{tab:steps}).
 \begin{enumerate}
   \setlength\itemsep{0pt}
   \item \textbf{Step 02 -- reliable labels:} train the HGB only on EEGs with $\geq 10$ votes.
   \item \textbf{Step 03 -- central windows:} add features from 10-second and 1-minute windows of the Kaggle spectrogram around the labelled moment, not only the full 10 minutes (88 $\rightarrow$ 160 features).
   \item \textbf{Step 04 -- raw EEG:} add features from the raw EEG (bipolar montage, four chains, 0.5--40\,Hz band-pass) in 10-s and 50-s windows: absolute and relative band powers (Welch), amplitude, line length, kurtosis, left--right asymmetry and inter-hemispheric correlation (160 $\rightarrow$ 278 features).
-  \item \textbf{Step 05 -- CNN on spectrograms:} replace the features by an ImageNet-pretrained EfficientNet-B0 \cite{tan2019efficientnet}. The $512\times512$ input image combines the log-scaled Kaggle spectrogram (4 regions, 10 minutes) with mel-spectrograms (0--20\,Hz) of the raw EEG per bipolar chain (50 seconds). The loss is the KL divergence itself; training has two stages: 4 epochs on all EEGs, then 3 epochs on EEGs with $\geq 10$ votes.
+  \item \textbf{Step 05 -- CNN on spectrograms:} replace the features by an ImageNet-pretrained EfficientNet-B0 \cite{tan2019efficientnet}. The $512\times512$ input image combines the log-scaled Kaggle spectrogram (4 regions, 10 minutes) with mel-spectrograms (0--20\,Hz) of the raw EEG per bipolar chain (50 seconds). Loss: the KL divergence; 4 epochs on all EEGs, then 3 on EEGs with $\geq 10$ votes.
   \item \textbf{Step 05c -- data augmentation:} the same CNN with label-preserving augmentation: hemisphere swap, time shift, SpecAugment masking \cite{park2019specaugment} and mixup \cite{zhang2018mixup}; predictions on the original and hemisphere-swapped image are averaged (test-time augmentation, TTA).
 \end{enumerate}
 
-\paragraph{Implementation.} Steps 00--04 use scikit-learn on CPU. The CNN steps use PyTorch with \texttt{timm}, AdamW \cite{loshchilov2019adamw} with a one-cycle schedule (peak learning rate $10^{-3}$ in stage 1, $3\cdot10^{-4}$ in stage 2), batch size 32 and mixed precision on two T4 GPUs on Kaggle (about 18 minutes per fold). To avoid out-of-memory crashes, the precomputed images (8\,GB) are stored as a memory-mapped file and an interrupted cross-validation resumes from the saved folds.
+\paragraph{Implementation.} Steps 00--04 use scikit-learn on CPU. The CNN steps use PyTorch with \texttt{timm}, AdamW \cite{loshchilov2019adamw} with a one-cycle schedule (peak learning rate $10^{-3}$ in stage 1, $3\cdot10^{-4}$ in stage 2), batch size 32 and mixed precision on two T4 GPUs on Kaggle (about 18 minutes per fold). The precomputed images (8\,GB) are memory-mapped, and an interrupted run resumes from the saved folds.
 
 % =========================================================
 \section{Results}   % ~3/4 page
@@ -56,28 +56,33 @@ A lower score is better; a perfect prediction of the expert vote distribution gi
 \begin{table}[h]
 \centering
 \small
-\begin{tabular}{llccc}
+\begin{tabular}{llcc}
 \toprule
-Step & Change & KL$_{\geq 10}$ $\downarrow$ & KL all $\downarrow$ & Public LB $\downarrow$ \\
+Step & Change & KL$_{\geq 10}$ $\downarrow$ & KL all $\downarrow$ \\
 \midrule
-00 & Baseline: HGB on 88 spectrogram features   & 0.907 & 0.936 & -- \\
-02 & + train only on EEGs with $\geq 10$ votes  & 0.879 & 0.942 & -- \\
-03 & + central-window features (160)            & 0.790 & 0.854 & -- \\
-04 & + raw-EEG features (278)                   & 0.716 & 0.775 & -- \\
-05 & CNN, stage 1 (all EEGs)                    & 0.615 & 0.634 & -- \\
-05 & CNN, stage 2 ($\geq 10$ votes)             & 0.602 & 0.627 & -- \\
-05c & CNN + augmentation + TTA                   & \todo{} & \todo{} & \todo{} \\
+00 & Baseline: HGB on 88 spectrogram features   & 0.907 & 0.936 \\
+02 & + train only on EEGs with $\geq 10$ votes  & 0.879 & 0.942 \\
+03 & + central-window features (160)            & 0.790 & 0.854 \\
+04 & + raw-EEG features (278)                   & 0.716 & 0.775 \\
+05 & CNN, stage 1 (all EEGs)                    & 0.615 & 0.634 \\
+05 & CNN, stage 2 ($\geq 10$ votes)             & 0.602 & 0.627 \\
+\midrule
+05 & CNN, stage 2 (folds 0--3)                  & 0.611$^{*}$ & -- \\
+05c & + augmentation (folds 0--3)               & 0.517$^{*}$ & -- \\
+05c & + augmentation + TTA (folds 0--3)         & \textbf{0.512}$^{*}$ & -- \\
 \bottomrule
 \end{tabular}
-\caption{Out-of-fold KL divergence after each step (lower is better). Only the final model is submitted.}
+\caption{Out-of-fold KL divergence after each step (lower is better). $^{*}$Mean over folds 0--3 (paired comparison; fold 4 of step 05c did not finish).}
 \label{tab:steps}
 \end{table}
 
-\paragraph{Feature engineering (steps 02--04).} Training only on reliable labels lowers KL$_{\geq 10}$ from 0.907 to 0.879 but slightly raises the KL on all EEGs: the model is tuned to the reliable labels, which are the ones that matter for the evaluation. Each additional view on the signal then gave about 10\,\% improvement (central windows 0.790, raw EEG 0.716), suggesting that the information lies in the \emph{detail} of the time--frequency pattern around the labelled moment. In a robustness check (step 05b: 3 seeds $\times$ 3 fold partitions) the spread over the 9 runs was only 0.003--0.005, an order of magnitude smaller than the gain per step, and the ranking of the steps was the same in every run.
+\paragraph{Feature engineering (steps 02--04).} Training only on reliable labels lowers KL$_{\geq 10}$ (0.907 $\rightarrow$ 0.879) but slightly raises the KL on all EEGs. Each additional view on the signal then gave about 10\,\% improvement (central windows 0.790, raw EEG 0.716), suggesting that the information lies in the \emph{detail} of the pattern around the labelled moment. In a robustness check (step 05b: 3 seeds $\times$ 3 fold partitions) the spread over the 9 runs was only 0.003--0.005, an order of magnitude smaller than the gain per step, and the ranking of the steps was the same in every run.
 
-\paragraph{CNN (step 05).} A pretrained CNN that learns its own features from the full image gave the largest improvement: KL$_{\geq 10}$ = 0.602, 16\,\% lower than the best feature-based model. Most of the gain comes from the CNN itself (stage 1: $-0.101$); stage 2 adds a smaller gain ($-0.014$, in 4 of 5 folds). The network clearly overfits (fold 4: training KL 0.11, validation KL 0.56), which motivated the augmentation in step 05c. \todo{Result 05c: effect of augmentation and TTA, paired per fold vs.\ step 05.}
+\paragraph{CNN (step 05).} A pretrained CNN that learns its own features gave the largest gain: KL$_{\geq 10}$ = 0.602 ($-16$\,\%). Most of the gain comes from the CNN itself (stage 1: $-0.101$); stage 2 adds a smaller gain ($-0.014$, in 4 of 5 folds). The network clearly overfits (fold 4: training KL 0.11, validation KL 0.56), which motivated the augmentation in step 05c.
 
-\paragraph{Conclusion.} KL$_{\geq 10}$ decreased from 0.907 (baseline) to 0.602 \todo{update with 05c}. The most important changes were adding the raw EEG and replacing hand-crafted features by a CNN trained on the competition metric. \todo{Final leaderboard score and rank (screenshot in submission).} Next steps would be larger backbones and an ensemble of the CNN with the gradient boosting model.
+\paragraph{Augmentation (step 05c).} Augmentation lowered KL$_{\geq 10}$ in every fold, by 0.07--0.13 (0.611 $\rightarrow$ 0.517, $-15$\,\%), far beyond the seed spread of step 05b, and the final training KL rose from 0.11 to about 0.34: less overfitting. TTA added a small gain in all four folds (0.512). The fifth fold did not finish because memory use grew by about 7\,GB per fold.
+
+\paragraph{Conclusion.} Step by step, KL$_{\geq 10}$ decreased from 0.907 (baseline) to about 0.51 ($-44$\,\%). The most important changes were adding the raw EEG, replacing hand-crafted features by a CNN trained directly on the competition metric, and regularising that CNN with data augmentation. \todo{Public/private leaderboard score and rank of the final submission (screenshot in submission).} Next steps are larger backbones and an ensemble of the CNN with the HGB.
 
 % =========================================================
 \begin{thebibliography}{9}
